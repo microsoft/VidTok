@@ -120,6 +120,8 @@ class GeneralLPIPSWithDiscriminator(nn.Module):
         self.disc_loss = hinge_d_loss if disc_loss == "hinge" else vanilla_d_loss
         self.disc_factor = disc_factor
         self.discriminator_weight = disc_weight
+        # skip the discriminator entirely if the GAN loss cannot contribute to training
+        self.use_disc = disc_factor != 0 and disc_weight != 0
         self.regularization_weights = default(regularization_weights, {})
         self.gen_loss_cross_entropy = gen_loss_cross_entropy
         self.lecam_loss_weight = lecam_loss_weight
@@ -146,6 +148,15 @@ class GeneralLPIPSWithDiscriminator(nn.Module):
         d_weight = torch.clamp(d_weight, 0.0, 1e4).detach()
         d_weight = d_weight * self.discriminator_weight
         return d_weight
+
+    def _disabled_disc_loss(self, split):
+        # A zero loss that stays attached to the discriminator parameters. The training loop can still call
+        # backward() and step(), which matters because `global_step` counts the steps of both optimizers.
+        d_loss = 0.0 * sum(p.sum() for p in self.discriminator.parameters())
+        keys = ["disc_loss", "logits_real", "logits_fake", "disc_factor", "non_saturated_d_loss"]
+        if self.lecam_loss_weight > 0:
+            keys.append("lecam_loss")
+        return d_loss, {f"{split}/{k}": d_loss.detach() for k in keys}
 
     def forward(
         self,
@@ -189,14 +200,17 @@ class GeneralLPIPSWithDiscriminator(nn.Module):
                 reconstructions = rearrange(reconstructions, "(b t) c h w -> b c t h w", t=t).contiguous()
 
             # generator update
-            logits_fake = self.discriminator(reconstructions)
+            if self.use_disc:
+                logits_fake = self.discriminator(reconstructions)
 
-            if not self.gen_loss_cross_entropy:
-                g_loss = -torch.mean(logits_fake)
+                if not self.gen_loss_cross_entropy:
+                    g_loss = -torch.mean(logits_fake)
+                else:
+                    g_loss = non_saturate_gen_loss(logits_fake)
             else:
-                g_loss = non_saturate_gen_loss(logits_fake)
+                g_loss = reconstructions.new_zeros(())
 
-            if self.disc_factor > 0.0:
+            if self.use_disc and self.disc_factor > 0.0:
                 try:
                     d_weight = self.calculate_adaptive_weight(nll_loss, g_loss, last_layer=last_layer)
                 except RuntimeError:
@@ -228,6 +242,9 @@ class GeneralLPIPSWithDiscriminator(nn.Module):
             return loss, log
 
         if optimizer_idx == 1:
+            if not self.use_disc:
+                return self._disabled_disc_loss(split)
+
             if self.disc_type == "2d" and self.dims > 2:
                 inputs, reconstructions = map(
                     lambda x: rearrange(x, "b c t h w -> (b t) c h w"),
