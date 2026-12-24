@@ -13,6 +13,7 @@ from vidtok.modules.ema import LitEma
 from vidtok.modules.util import (default, get_obj_from_str,
                                  instantiate_from_config, print0)
 from vidtok.modules.regularizers import pack_one, unpack_one, rearrange
+from vidtok.modules.util import check_matching_resolution
 
 
 class AbstractAutoencoder(pl.LightningModule):
@@ -130,6 +131,8 @@ class AutoencodingEngine(AbstractAutoencoder):
         self.optimizer_config = default(optimizer_config, {"target": "torch.optim.Adam"})
         self.lr_g_factor = lr_g_factor
         self.is_causal = self.encoder.is_causal
+        if self.is_causal:
+            check_matching_resolution(self.encoder, self.decoder)
 
         self.temporal_compression_ratio = 2 ** len(self.encoder.tempo_ds)
         self.use_tiling = False

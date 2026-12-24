@@ -13,6 +13,7 @@ from vidtok.modules.ema import LitEma
 from vidtok.modules.util import (default, get_obj_from_str,
                                  instantiate_from_config, print0)
 from vidtok.modules.regularizers import pack_one, unpack_one, rearrange
+from vidtok.modules.util import check_matching_resolution
 
 
 class AbstractAutoencoder(pl.LightningModule):
@@ -136,6 +137,8 @@ class AutoencodingEngine(AbstractAutoencoder):
         self.t_chunk_dec = self.t_chunk_enc // self.encoder.time_downsample_factor
         self.use_overlap = False
         self.is_causal = self.encoder.is_causal
+        if self.is_causal:
+            check_matching_resolution(self.encoder, self.decoder)
 
         self.temporal_compression_ratio = 2 ** len(self.encoder.tempo_ds)
 
@@ -196,6 +199,20 @@ class AutoencodingEngine(AbstractAutoencoder):
                     f"[bold magenta]\[vidtok.models.autoencoder][AutoencodingEngine][/bold magenta] Unexpected Keys: {unexpected}"
                 )
 
+    def _set_decoder_cache_offsets(self):
+        """
+        Each chunk is decoded with one extra latent frame, which must not be cached for the next chunk.
+        That latent frame corresponds to more and more frames after each temporal upsampling.
+        """
+        offset = 1
+        self._set_cache_offset([self.decoder], offset)
+        for i_level in reversed(range(self.decoder.num_resolutions)):
+            self._set_cache_offset([self.decoder.up_temporal[i_level]], offset)
+            if i_level in self.decoder.tempo_us:
+                offset *= 2
+                self._set_cache_offset([self.decoder.up_temporal[i_level].upsample], offset)
+        self._set_cache_offset([self.decoder.conv_out], offset)
+
     def get_input(self, batch: Dict) -> torch.Tensor:
         return batch[self.input_key]
 
@@ -248,6 +265,7 @@ class AutoencodingEngine(AbstractAutoencoder):
         return b
 
     def build_chunk_start_end(self, t, decoder_mode=False):
+        assert self.t_chunk_dec > 0, "t_chunk_enc must not be smaller than the temporal downsampling factor"
         start_end = [[0, 1]]
         start = 1
         end = start
@@ -391,19 +409,7 @@ class AutoencodingEngine(AbstractAutoencoder):
             row = []
             for j in range(0, width, overlap_width):
                 if self.is_causal:
-                    assert self.encoder.time_downsample_factor in [2, 4, 8], "Only support 2x, 4x or 8x temporal downsampling now."
-                    if self.encoder.time_downsample_factor == 4:
-                        self._set_cache_offset([self.decoder], 1)
-                        self._set_cache_offset([self.decoder.up_temporal[2].upsample, self.decoder.up_temporal[1]], 2)
-                        self._set_cache_offset([self.decoder.up_temporal[1].upsample, self.decoder.up_temporal[0], self.decoder.conv_out], 4)
-                    elif self.encoder.time_downsample_factor == 2:
-                        self._set_cache_offset([self.decoder], 1)
-                        self._set_cache_offset([self.decoder.up_temporal[2].upsample, self.decoder.up_temporal[1], self.decoder.up_temporal[0], self.decoder.conv_out], 2)
-                    else:
-                        self._set_cache_offset([self.decoder], 1)
-                        self._set_cache_offset([self.decoder.up_temporal[3].upsample, self.decoder.up_temporal[2]], 2)
-                        self._set_cache_offset([self.decoder.up_temporal[2].upsample, self.decoder.up_temporal[1]], 4)
-                        self._set_cache_offset([self.decoder.up_temporal[1].upsample, self.decoder.up_temporal[0], self.decoder.conv_out], 8)
+                    self._set_decoder_cache_offsets()
 
                 start_end = self.build_chunk_start_end(num_frames, decoder_mode=True)
                 time = []

@@ -86,6 +86,32 @@ def get_obj_from_str(string, reload=False, invalidate_cache=True):
     return getattr(importlib.import_module(module, package=None), cls)
 
 
+def check_resample_levels(name, levels, num_resolutions):
+    """
+    Validate the resolution levels (e.g., `spatial_ds` or `tempo_us`) at which a model down-/upsamples by 2x.
+    """
+    levels = list(levels)
+    if len(set(levels)) != len(levels) or any(i not in range(num_resolutions) for i in levels):
+        raise ValueError(f"{name} must contain unique levels in [0, {num_resolutions - 1}], but got {levels}")
+    return levels
+
+
+def check_time_downsample_factor(name, levels, time_downsample_factor):
+    if 2 ** len(levels) != time_downsample_factor:
+        raise ValueError(
+            f"{name}={levels} resamples the time dimension by {2 ** len(levels)}x, "
+            f"but time_downsample_factor is {time_downsample_factor}"
+        )
+
+
+def check_matching_resolution(encoder, decoder):
+    """Make sure that the decoder upsamples as often as the encoder downsamples."""
+    for ds, us in (("spatial_ds", "spatial_us"), ("tempo_ds", "tempo_us")):
+        ds_levels, us_levels = getattr(encoder, ds), getattr(decoder, us)
+        if len(ds_levels) != len(us_levels):
+            raise ValueError(f"{ds}={ds_levels} and {us}={us_levels} must have the same number of levels")
+
+
 def checkpoint(func, inputs, params, flag):
     # https://github.com/openai/guided-diffusion/blob/main/guided_diffusion/nn.py
     """
