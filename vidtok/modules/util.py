@@ -49,6 +49,16 @@ def seed_anything(seed: int):
     torch.cuda.manual_seed_all(seed)
 
 
+def trim_padded_frames(x, num_frames):
+    """
+    Drop the frames that causal models add as padding before the first frame of a [B, C, T, H, W] video,
+    keeping the last `num_frames` frames.
+    """
+    if num_frames is None or x.shape[2] <= num_frames:
+        return x
+    return x[:, :, -num_frames:]
+
+
 def isheatmap(x):
     if not isinstance(x, torch.Tensor):
         return False

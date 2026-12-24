@@ -677,7 +677,6 @@ class EncoderCausal3DPadding(EncoderCausal3D):
 
         self.time_downsample_factor = ignore_kwargs.get("time_downsample_factor", 4)
         self.init_pad_mode = ignore_kwargs.get("init_pad_mode", "replicate")
-        self.time_padding = self.time_downsample_factor - 1
         if self.fix_encoder:
             for param in self.parameters():
                 param.requires_grad = False
@@ -685,7 +684,8 @@ class EncoderCausal3DPadding(EncoderCausal3D):
     def forward(self, x):
         video_len = x.shape[2]
         if video_len % self.time_downsample_factor != 0:
-            x = pad_at_dim(x, (self.time_padding, 0), dim=2, pad_mode=self.init_pad_mode, value=0.0)
+            time_padding = self.time_downsample_factor - video_len % self.time_downsample_factor
+            x = pad_at_dim(x, (time_padding, 0), dim=2, pad_mode=self.init_pad_mode, value=0.0)
         return super().forward(x)
 
 
@@ -880,6 +880,7 @@ class DecoderCausal3DPadding(DecoderCausal3D):
             for param in self.parameters():
                 param.requires_grad = False
 
-    def forward(self, x):
+    def forward(self, x, trim_padding=True):
         x = super().forward(x)
-        return x[:, :, self.time_padding :, :, :]
+        # By default, assume the video had k * time_downsample_factor + 1 frames (e.g., 17).
+        return x[:, :, self.time_padding :, :, :] if trim_padding else x

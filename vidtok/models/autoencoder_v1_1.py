@@ -11,7 +11,8 @@ import lightning.pytorch as pl
 from safetensors.torch import load_file as load_safetensors
 from vidtok.modules.ema import LitEma
 from vidtok.modules.util import (default, get_obj_from_str,
-                                 instantiate_from_config, print0)
+                                 instantiate_from_config, print0,
+                                 trim_padded_frames)
 from vidtok.modules.regularizers import pack_one, unpack_one, rearrange
 
 
@@ -357,7 +358,14 @@ class AutoencodingEngine(AbstractAutoencoder):
             result_z.append(chunk_z.clone())
         return torch.cat(result_z, dim=2)
 
-    def decode(self, z: Any, decode_from_indices: bool = False) -> torch.Tensor:
+    def decode(
+        self, z: Any, decode_from_indices: bool = False, num_frames: Optional[int] = None
+    ) -> torch.Tensor:
+        """
+        num_frames: number of frames of the original video. If given, the frames that the encoder
+            added as padding are removed, so that the output of a causal model
+            has the same length as the input.
+        """
         if decode_from_indices:
             if self.use_tiling:
                 z = self.tile_indices_to_latent(z)
@@ -370,7 +378,7 @@ class AutoencodingEngine(AbstractAutoencoder):
             x = self.tile_decode(z)
         else:
             x = self.decoder(z)
-        return x
+        return trim_padded_frames(x, num_frames)
 
 
     def tile_decode(self, z: Any) -> torch.Tensor:
@@ -445,9 +453,7 @@ class AutoencodingEngine(AbstractAutoencoder):
                 z, reg_log = self.encode(x, return_reg_log=True)
         else:
             z, reg_log = self.encode(x, return_reg_log=True)
-        dec = self.decode(z)
-        if dec.shape[2] != x.shape[2]:
-            dec = dec[:, :, -x.shape[2]:, ...]
+        dec = self.decode(z, num_frames=x.shape[2])
         return z, dec, reg_log
 
     def training_step(self, batch, batch_idx) -> Any:

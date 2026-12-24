@@ -344,9 +344,9 @@ If you want to directly infer from latent tokens, run the following code:
 ```python
 z, reg_log = model.encode(x_input, return_reg_log=True)
 # infer from continuous latent space
-x_recon = model.decode(z)
+x_recon = model.decode(z, num_frames=x_input.shape[2])  # num_frames removes the padded frames
 # infer from discrete latent tokens
-x_recon = model.decode(reg_log['indices'], decode_from_indices=True)
+x_recon = model.decode(reg_log['indices'], decode_from_indices=True, num_frames=x_input.shape[2])
 ```
 
 ### Use Torch Compile to Speed Up Inference
