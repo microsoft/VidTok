@@ -11,7 +11,8 @@ import lightning.pytorch as pl
 from safetensors.torch import load_file as load_safetensors
 from vidtok.modules.ema import LitEma
 from vidtok.modules.util import (default, get_obj_from_str,
-                                 instantiate_from_config, print0)
+                                 instantiate_from_config, print0,
+                                 trim_padded_frames)
 from vidtok.modules.regularizers import pack_one, unpack_one, rearrange
 
 
@@ -310,16 +311,28 @@ class AutoencodingEngine(AbstractAutoencoder):
         z = rearrange(z, "b ... d -> b d ...")
         return z
 
-    def decode(self, z: Any, decode_from_indices: bool = False) -> torch.Tensor:
+    def decode(
+        self, z: Any, decode_from_indices: bool = False, num_frames: Optional[int] = None
+    ) -> torch.Tensor:
+        """
+        num_frames: number of frames of the original video. If given, the frames that the encoder
+            added as padding are removed, so that the output of a causal model
+            has the same length as the input.
+        """
         if decode_from_indices:
             z = self.indices_to_latent(z)
+        # The causal decoder trims a fixed number of frames by default, which is only right for
+        # k * time_downsample_factor + 1 frames. Trim here instead if the length is known.
+        decoder_kwargs = {}
+        if num_frames is not None and hasattr(self.decoder, "time_padding"):
+            decoder_kwargs["trim_padding"] = False
         if self.use_tiling:
-            x = self.tile_decode(z)
+            x = self.tile_decode(z, **decoder_kwargs)
         else:
-            x = self.decoder(z)
-        return x
+            x = self.decoder(z, **decoder_kwargs)
+        return trim_padded_frames(x, num_frames)
 
-    def tile_decode(self, z: Any) -> torch.Tensor:
+    def tile_decode(self, z: Any, **decoder_kwargs) -> torch.Tensor:
 
         num_frames, height, width = z.shape[-3:]
 
@@ -346,7 +359,7 @@ class AutoencodingEngine(AbstractAutoencoder):
                         i : i + self.tile_latent_min_height,
                         j : j + self.tile_latent_min_width,
                     ]
-                    tile = self.decoder(tile)
+                    tile = self.decoder(tile, **decoder_kwargs)
                     if self.is_causal and end_frame + 1 <= num_frames:
                         tile = tile[:, :, : -self.encoder.time_downsample_factor]
                     time.append(tile)
@@ -376,7 +389,7 @@ class AutoencodingEngine(AbstractAutoencoder):
         else:
             z, reg_log = self.encode(x, return_reg_log=True)
 
-        dec = self.decode(z)
+        dec = self.decode(z, num_frames=x.shape[2])
         return z, dec, reg_log
 
     def training_step(self, batch, batch_idx) -> Any:

@@ -466,8 +466,9 @@ class ImageLogger(Callback):
                         step=pl_module.global_step,
                     )
 
-    @rank_zero_only
     def log_img(self, pl_module, batch, batch_idx, split="train"):
+        # Must run on every rank: the forward pass may use collective ops (e.g. the all_reduce in
+        # FSQRegularizer), which deadlock if only rank 0 joins. Only the saving below is rank-zero-only.
         check_idx = batch_idx if self.log_on_batch_idx else pl_module.global_step
         if (
             self.check_frequency(check_idx)
@@ -526,18 +527,15 @@ class ImageLogger(Callback):
             return True
         return False
 
-    @rank_zero_only
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
         if not self.disabled and (pl_module.global_step > 0 or self.log_first_step):
             self.log_img(pl_module, batch, batch_idx, split="train")
 
-    @rank_zero_only
     def on_train_batch_start(self, trainer, pl_module, batch, batch_idx):
         if self.log_before_first_step and pl_module.global_step == 0:
             print0(f"[bold red]\[main][ImageLogger][/bold red] {self.__class__.__name__}: logging before training")
             self.log_img(pl_module, batch, batch_idx, split="train")
 
-    @rank_zero_only
     def on_validation_batch_end(
         self, trainer, pl_module, outputs, batch, batch_idx, *args, **kwargs
     ):
