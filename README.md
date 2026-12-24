@@ -240,6 +240,19 @@ It is recommended to use [Weights & Biases](https://wandb.ai/site) as the data v
 python main.py -b CONFIG --logdir LOGDIR --wandb --wandb_entity ENTITY --wandb_project PROJECT
 ```
 
+### Custom Compression Ratios
+For causal models, the spatial and temporal downsampling can be configured independently. Each level (`0` to `len(ch_mult) - 1`) listed in the following parameters changes the resolution by 2x:
+
+| Parameter | Description |
+|------|------|
+| `spatial_ds` / `spatial_us` | levels with spatial downsampling in the encoder / upsampling in the decoder |
+| `tempo_ds` / `tempo_us` | levels with temporal downsampling in the encoder / upsampling in the decoder |
+
+- `spatial_ds` and `spatial_us` must have the same number of levels, and so must `tempo_ds` and `tempo_us`.
+- `time_downsample_factor` must be set to `2 ** len(tempo_ds)`.
+
+For example, [`vidtok_kl_causal_844_16chn_v1_1.yaml`](configs/vidtok_v1_1/vidtok_kl_causal_844_16chn_v1_1.yaml) uses 8x temporal and 4x4 spatial downsampling. New compression ratios need to be trained, as no pre-trained checkpoints are available for them.
+
 
 ### Train from Scratch
 <details>
